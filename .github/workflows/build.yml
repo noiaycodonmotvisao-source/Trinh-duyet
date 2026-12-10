@@ -1,0 +1,58 @@
+name: Build APK
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'project*.zip'
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Giai nen zip co so phien ban cao nhat
+        run: |
+          Z=$(ls project-v*.zip 2>/dev/null | sort -V | tail -1 || true)
+          if [ -z "$Z" ]; then Z=$(ls project*.zip | sort -V | tail -1); fi
+          echo "Dung file: $Z"
+          NAME=$(basename "$Z" .zip)
+          VER=$(echo "$NAME" | grep -oE '[0-9]+(\.[0-9]+)*' | head -1 || true)
+          if [ -z "$VER" ]; then VER=1.0; fi
+          IFS=. read -r A B C <<< "$VER"
+          CODE=$(( ${A:-0}*10000 + ${B:-0}*100 + ${C:-0} ))
+          mkdir src
+          unzip -q "$Z" -d src
+          S=$(find src -name settings.gradle.kts | head -1)
+          echo "DIR=$(dirname "$S")" >> $GITHUB_ENV
+          echo "VER=$VER" >> $GITHUB_ENV
+          echo "CODE=$CODE" >> $GITHUB_ENV
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.7
+
+      - name: Build
+        run: |
+          cd "$DIR"
+          gradle assembleDebug --no-daemon -PverName=$VER -PverCode=$CODE
+          cp "$(find . -name app-debug.apk | head -1)" "$GITHUB_WORKSPACE/FakeCam-v$VER.apk"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FakeCam-v${{ env.VER }}
+          path: FakeCam-v${{ env.VER }}.apk
+
+      - name: Tao Release de tai APK truc tiep
+        continue-on-error: true
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ env.VER }}
+          name: FakeCam v${{ env.VER }}
+          files: FakeCam-v${{ env.VER }}.apk
